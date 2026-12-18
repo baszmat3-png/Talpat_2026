@@ -52,7 +52,19 @@ TPL.build=function(spec){
   t.b=v=>TPL.render(spec.body,v);
   return t;
 };
-TPL.loadCustom=()=>TPL.loadSpecs().map(TPL.build);
+/* النماذج المشتركة (من الخادم) — نسخة مخزّنة للعمل دون اتصال */
+TPL.loadShared=function(){
+  try{const a=JSON.parse(localStorage.getItem('sharedTpl')||'[]');return Array.isArray(a)?a.filter(s=>s&&s.id&&s.subj&&s.body):[]}catch(e){return []}
+};
+TPL.saveShared=function(a){try{localStorage.setItem('sharedTpl',JSON.stringify(a))}catch(e){}};
+TPL.allSpecs=function(){
+  const loc=TPL.loadSpecs(),ids=new Set(loc.map(s=>s.id));
+  const names=window.ENTS?ENTS.map(e=>e.n):[];
+  const sh=TPL.loadShared().map(s=>TPL.sanitizeSpec(s,names)).filter(s=>!ids.has(s.id)&&s.subj&&s.body);
+  sh.forEach(s=>{s.shared=true});
+  return loc.concat(sh);
+};
+TPL.loadCustom=()=>TPL.allSpecs().map(TPL.build);
 
 /* ===== تصحيح الهمزات (قائمة آمنة فقط) ===== */
 TPL.fixHamza=(function(){

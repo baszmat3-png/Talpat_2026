@@ -34020,7 +34020,7 @@ function renderExtra(){
     if(f.sel)c=`<select id="${id}">${f.sel.map((o,i)=>`<option value="${i}"${i===(f.di||0)?' selected':''}>${esc(o[0])}</option>`).join('')}</select>`;
     else if(f.ta)c=`<textarea id="${id}" rows="3" placeholder="${esc(f.ph||'')}"></textarea>`;
     else c=`<input type="text" id="${id}" value="${esc(f.d||'')}">`;
-    return `<label for="${id}">${f.l}</label>${c}`;}).join('');
+    return `<label for="${id}">${t.custom?esc(f.l):f.l}</label>${c}`;}).join('');
   $('extra').style.display=t.f.length?'block':'none';
   $('nameBox').style.display=t.name==='none'?'none':'block';
   $('nameHint').textContent=t.name==='opt'?'(اختياري – اسم ممثل الأهالي)':'';

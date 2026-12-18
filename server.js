@@ -4,6 +4,8 @@
      ANTHROPIC_MODEL     اختياري (الافتراضي claude-sonnet-5-5)
      ACCESS_CODE         اختياري: رمز يُطلب من المستخدم لاستخدام الاستخراج
      RATE_LIMIT          عدد الطلبات المسموحة لكل IP في الساعة (الافتراضي 30)
+     DATA_DIR            مجلد حفظ النماذج المشتركة (ضعه على Volume حتى لا تضيع عند إعادة النشر)
+     ADMIN_CODE          اختياري: رمز المشرف لحذف أي نموذج مشترك
      ALLOWED_ORIGINS     مواقع مسموح لها باستدعاء الواجهة من نطاق آخر (مفصولة بفاصلة) */
 const http=require('http'),fs=require('fs'),path=require('path');
 const PORT=process.env.PORT||3000;
@@ -14,6 +16,20 @@ const CODE=process.env.ACCESS_CODE||'';
 const LIMIT=parseInt(process.env.RATE_LIMIT||'30',10);
 const ORIGINS=(process.env.ALLOWED_ORIGINS||'https://talpat-2026-ivwi.onrender.com,https://talpat-2026.onrender.com,https://talpat-production.up.railway.app').split(',').map(s=>s.trim()).filter(Boolean);
 const MAX_BODY=14*1024*1024;
+const crypto=require('crypto');
+const ADMIN=process.env.ADMIN_CODE||'';
+const DATA=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(__dirname,'data');
+const PERSIST=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
+const TFILE=path.join(DATA,'templates.json');
+const MAX_TPL=500;
+let TPLS=[];
+try{TPLS=JSON.parse(fs.readFileSync(TFILE,'utf8'));if(!Array.isArray(TPLS))TPLS=[]}catch(e){TPLS=[]}
+function saveTpls(){
+  try{fs.mkdirSync(DATA,{recursive:true});const t=TFILE+'.tmp';fs.writeFileSync(t,JSON.stringify(TPLS));fs.renameSync(t,TFILE);return true}
+  catch(e){console.error('save templates',e.message);return false}
+}
+const hashTok=t=>crypto.createHash('sha256').update('talpat:'+t).digest('hex');
+const str=(v,n)=>typeof v==='string'?v.slice(0,n):'';
 
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'};
 const STATIC=/^\/(index\.html|tpl-lib\.js|extra\.js|sw\.js|manifest\.webmanifest|icon-[\w-]+\.png)?$/;
@@ -58,7 +74,7 @@ function cors(req,res){
   const o=req.headers.origin;
   if(o&&(ORIGINS.includes(o)||/^http:\/\/localhost(:\d+)?$/.test(o))){
     res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');
-    res.setHeader('Access-Control-Allow-Headers','content-type,x-access-code');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers','content-type,x-access-code,x-admin-code,x-owner-token');res.setHeader('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS');
   }
 }
 function send(res,code,obj){
@@ -114,13 +130,55 @@ async function extract(req,res){
   }finally{clearTimeout(to)}
 }
 
+
+const isAdmin=req=>!!ADMIN&&req.headers['x-admin-code']===ADMIN;
+const clientIp=req=>(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',')[0].trim();
+function cleanSpec(r,id){
+  if(!r||typeof r!=='object')return null;
+  const body=str(r.body,4000).trim(),subj=str(r.subj,80).trim();
+  if(!subj||body.length<10)return null;
+  const fields=(Array.isArray(r.fields)?r.fields:[]).slice(0,20).filter(f=>f&&typeof f==='object').map(f=>({k:str(f.k||f.l,60),l:str(f.l||f.k,60),d:str(f.d,200)}));
+  const tbl=r.tbl&&Array.isArray(r.tbl.cols)?{cols:r.tbl.cols.slice(0,5).map(c=>str(c,40))}:null;
+  return {id,v:1,g:'نماذجي',tag:'مخصص',to:str(r.to,100),subj,hello:str(r.hello,200),body,close:str(r.close,300),
+    att:typeof r.att==='string'?r.att.slice(0,600):null,name:['req','opt','none'].includes(r.name)?r.name:'req',fields,tbl};
+}
+async function templates(req,res,p){
+  if(req.method==='GET'&&p==='/api/templates')return send(res,200,{ok:true,templates:TPLS.map(t=>t.spec)});
+  if(CODE&&req.headers['x-access-code']!==CODE)return send(res,401,{error:'رمز الدخول غير صحيح'});
+  const tok=str(req.headers['x-owner-token'],80);
+  if(req.method==='DELETE'){
+    const id=decodeURIComponent(p.slice('/api/templates/'.length));
+    const i=TPLS.findIndex(t=>t.spec.id===id);
+    if(i<0)return send(res,404,{error:'النموذج غير موجود'});
+    if(!isAdmin(req)&&!(tok.length>=16&&TPLS[i].owner===hashTok(tok)))return send(res,403,{error:'لا تملك صلاحية حذف هذا النموذج'});
+    TPLS.splice(i,1);saveTpls();return send(res,200,{ok:true});
+  }
+  if(req.method==='POST'&&p==='/api/templates'){
+    if(limited('t'+clientIp(req)))return send(res,429,{error:'طلبات كثيرة، حاول بعد قليل'});
+    let j;try{j=JSON.parse(await readBody(req))}catch(e){return send(res,400,{error:'طلب غير صالح'})}
+    if(tok.length<16)return send(res,400,{error:'رمز المالك مفقود'});
+    let id=j&&j.spec&&typeof j.spec.id==='string'&&/^c_[a-z0-9]{3,24}$/.test(j.spec.id)?j.spec.id:'';
+    const old=id?TPLS.find(t=>t.spec.id===id):null;
+    if(old&&!isAdmin(req)&&old.owner!==hashTok(tok))return send(res,403,{error:'هذا النموذج لمستخدم آخر'});
+    if(!id)id='c_'+Date.now().toString(36)+crypto.randomBytes(3).toString('hex');
+    const spec=cleanSpec(j&&j.spec,id);
+    if(!spec)return send(res,400,{error:'بيانات النموذج غير صالحة'});
+    if(old){old.spec=spec;old.at=Date.now()}
+    else{if(TPLS.length>=MAX_TPL)return send(res,507,{error:'وصل عدد النماذج المشتركة للحد الأقصى'});TPLS.push({spec,owner:hashTok(tok),at:Date.now()})}
+    if(!saveTpls())return send(res,500,{error:'تعذر حفظ النموذج على الخادم'});
+    return send(res,200,{ok:true,spec});
+  }
+  res.writeHead(405);res.end();
+}
+
 http.createServer(async(req,res)=>{
   try{
     cors(req,res);
     const u=new URL(req.url,'http://x'),p=u.pathname;
     if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
-    if(p==='/api/health')return send(res,200,{ok:true,ai:!!KEY,needCode:!!CODE});
+    if(p==='/api/health')return send(res,200,{ok:true,ai:!!KEY,needCode:!!CODE,shared:true,persistent:PERSIST});
     if(p==='/api/extract'&&req.method==='POST')return extract(req,res);
+    if(p==='/api/templates'||p.startsWith('/api/templates/'))return templates(req,res,p);
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end()}
     if(!STATIC.test(p)){res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8'});return res.end('404')}
     const f=path.join(__dirname,p==='/'?'index.html':p.slice(1));

@@ -216,6 +216,55 @@ const dlg=el('dlg'),dB=el('dlgBody');
 const entNames=()=>ENTS.map(e=>e.n);
 function openDlg(html){dB.innerHTML=html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
 function dmsg(t,cls){const m=el('dmsg');if(m){m.textContent=t||'';m.className='dmsg '+(cls||'')}}
+/* ---------- النماذج المشتركة (تظهر لجميع المستخدمين) ---------- */
+let SBASE;
+async function sharedBase(){
+  if(SBASE!==undefined)return SBASE;
+  for(const b of ['',...AI_FALLBACK_BASES]){
+    try{const r=await fetch(b+'/api/health',{cache:'no-store'});if(!r.ok)continue;const j=await r.json();if(j&&j.shared){SBASE=b;return b}}catch(e){}
+  }
+  return null;
+}
+function ownerTok(){let t=store.get('otok','');if(!t||t.length<16){t=Array.from(crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');store.set('otok',t)}return t}
+const ownedIds=()=>{try{const a=JSON.parse(store.get('ownedTpl','[]'));return Array.isArray(a)?a:[]}catch(e){return[]}};
+const addOwned=id=>{const a=ownedIds();if(!a.includes(id)){a.push(id);store.set('ownedTpl',JSON.stringify(a))}};
+const isAdm=()=>!!store.get('adm','');
+function shHeaders(extra){const h={'content-type':'application/json','x-owner-token':ownerTok(),'x-access-code':store.get('acode','')};if(isAdm())h['x-admin-code']=store.get('adm','');return Object.assign(h,extra||{})}
+async function publishSpec(spec){
+  const b=await sharedBase();if(b===null)return {ok:false,error:'الخادم غير متاح'};
+  try{
+    const r=await fetch(b+'/api/templates',{method:'POST',headers:shHeaders(),body:JSON.stringify({spec})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.error)return {ok:false,status:r.status,error:j.error||('خطأ '+r.status)};
+    addOwned(j.spec.id);
+    return {ok:true,spec:j.spec};
+  }catch(e){return {ok:false,error:'تعذر الاتصال بالخادم'}}
+}
+async function unpublish(id){
+  const b=await sharedBase();if(b===null)return {ok:false,error:'الخادم غير متاح'};
+  try{
+    const r=await fetch(b+'/api/templates/'+encodeURIComponent(id),{method:'DELETE',headers:shHeaders()});
+    const j=await r.json().catch(()=>({}));
+    return r.ok?{ok:true}:{ok:false,status:r.status,error:j.error||('خطأ '+r.status)};
+  }catch(e){return {ok:false,error:'تعذر الاتصال بالخادم'}}
+}
+async function syncShared(){
+  const b=await sharedBase();if(b===null)return;
+  try{
+    const r=await fetch(b+'/api/templates',{cache:'no-store'});if(!r.ok)return;
+    const j=await r.json();if(!j||!Array.isArray(j.templates))return;
+    const nw=JSON.stringify(j.templates);
+    if(nw===JSON.stringify(TPL.loadShared()))return;
+    TPL.saveShared(j.templates);
+    for(let i=T.length-1;i>=0;i--)if(T[i].custom)T.splice(i,1);
+    T.push(...TPL.loadCustom());resort();buildList(el('tplSearch').value||'');
+    if(!T.some(t=>t.id===el('tpl').value)){el('tpl').selectedIndex=0;applyTemplate()}
+  }catch(e){}
+}
+syncShared();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncShared()});
+setInterval(()=>{if(!document.hidden)syncShared()},300e3);
+
 function reloadCustom(selectId){
   for(let i=T.length-1;i>=0;i--)if(T[i].custom)T.splice(i,1);
   T.push(...TPL.loadCustom());resort();
@@ -303,7 +352,7 @@ function insertAtCursor(txt){
 }
 function showEditor(spec,meta){
   ED={id:spec.id||null,defaults:new Map((spec.fields||[]).map(f=>[f.k,f.d||'']))};
-  const exists=!!(ED.id&&TPL.loadSpecs().some(s=>s.id===ED.id));
+  const exists=!!(ED.id&&TPL.allSpecs().some(s=>s.id===ED.id&&(!s.shared||ownedIds().includes(s.id)||isAdm())));
   const sel=spec.to||'وزارة الداخلية';
   const opts=entNames().map(n=>`<option value="${esc(n)}"${n===sel?' selected':''}>${esc(n)}</option>`).join('');
   const noteTxt={ai:'تم الاستخراج بالذكاء الاصطناعي — راجع النص والحقول قبل الحفظ.',ocr:'تم الاستخراج بالقراءة الضوئية المجانية (دقة أقل): راجع النص كلمة كلمة، وصحح الأسماء والحقول.',text:'تم تحليل النص: كل ما بين قوسين تحوّل إلى حقل. غيّر أسماء الحقول كما تحب.'}[meta.note]||'';
@@ -348,7 +397,7 @@ function showEditor(spec,meta){
   };
   el('eBack').onclick=showSource;
   el('eSave').onclick=saveEditor;
-  if(el('eDel'))el('eDel').onclick=()=>{if(confirm('حذف هذا النموذج نهائياً؟')){TPL.saveSpecs(TPL.loadSpecs().filter(s=>s.id!==ED.id));reloadCustom();dlg.close();say('تم حذف النموذج',true)}};
+  if(el('eDel'))el('eDel').onclick=()=>delSpec(ED.id,()=>{dlg.close()});
 }
 function saveEditor(){
   const subj=el('eSubj').value.trim(),body=el('eBody').value.trim();
@@ -362,31 +411,52 @@ function saveEditor(){
   if(el('eAttOn').checked&&spec.att==null)spec.att='';
   if(el('eTblOn').checked&&!spec.tbl)spec.tbl={cols:['الاسم الثلاثي']};
   if(!spec.to)spec.to=el('eTo').value;
+  if(TPL.loadShared().some(s=>s.id===spec.id)&&!ownedIds().includes(spec.id)&&!isAdm())spec.id=TPL.newId();
   const all=TPL.loadSpecs(),i=all.findIndex(s=>s.id===spec.id);
   if(i>=0)all[i]=spec;else all.push(spec);
   TPL.saveSpecs(all);reloadCustom(spec.id);dlg.close();
   say('تم حفظ النموذج «'+spec.subj+'» وتحديده في القائمة ✓',true);
+  publishSpec(spec).then(r=>{
+    if(r.ok){
+      TPL.saveSpecs(TPL.loadSpecs().filter(s=>s.id!==r.spec.id));
+      const sh=TPL.loadShared().filter(s=>s.id!==r.spec.id);sh.push(r.spec);TPL.saveShared(sh);
+      reloadCustom(el('tpl').value);say('تم نشر النموذج للجميع ✓',true);
+    }else say('حُفظ على جهازك فقط — تعذر النشر للجميع: '+r.error,false);
+  });
+}
+async function delSpec(id,done){
+  if(!confirm('حذف هذا النموذج نهائياً؟'+(TPL.loadShared().some(s=>s.id===id)?'\nسيُحذف من عند جميع المستخدمين.':'')))return;
+  if(TPL.loadShared().some(s=>s.id===id)){
+    const r=await unpublish(id);
+    if(!r.ok&&r.status!==404){say('تعذر الحذف: '+r.error,false);return}
+    TPL.saveShared(TPL.loadShared().filter(s=>s.id!==id));
+  }
+  TPL.saveSpecs(TPL.loadSpecs().filter(s=>s.id!==id));
+  reloadCustom();if(done)done();say('تم حذف النموذج',true);
 }
 
 /* ----- نماذجي ----- */
 function showMine(){
-  const a=TPL.loadSpecs();
+  const a=TPL.allSpecs(),own=ownedIds(),adm=isAdm(),sharedIds=new Set(TPL.loadShared().map(s=>s.id));
+  const canEdit=s=>!s.shared||own.includes(s.id)||adm;
   openDlg(`<h3>⚙ نماذجي</h3>
-    <div class="hint">النماذج التي أنشأتها تُحفظ في هذا المتصفح فقط. استخدم النسخ الاحتياطي لنقلها إلى جهاز آخر.</div>
-    <div id="mineList">${a.length?a.map(s=>`<div class="hitem"><div><b>${esc(s.subj)}</b><small>${esc(s.to||'')}</small></div><div style="display:flex;gap:6px"><button data-u="${esc(s.id)}" type="button">استخدام</button><button data-e="${esc(s.id)}" type="button">تحرير</button><button class="d" data-d="${esc(s.id)}" type="button">حذف</button></div></div>`).join(''):'<div class="hint">لا توجد نماذج مخصصة بعد.</div>'}</div>
+    <div class="hint">أي نموذج تنشئه يظهر لجميع مستخدمي الموقع. تحرير النموذج أو حذفه متاح لمن أنشأه فقط (أو للمشرف).</div>
+    <div id="mineList">${a.length?a.map(s=>`<div class="hitem"><div><b>${esc(s.subj)}</b><small>${esc(s.to||'')}${sharedIds.has(s.id)?'':' · على جهازك فقط'}</small></div><div style="display:flex;gap:6px"><button data-u="${esc(s.id)}" type="button">استخدام</button>${canEdit(s)?`<button data-e="${esc(s.id)}" type="button">تحرير</button><button class="d" data-d="${esc(s.id)}" type="button">حذف</button>`:''}</div></div>`).join(''):'<div class="hint">لا توجد نماذج مخصصة بعد.</div>'}</div>
     <div class="row"><button class="btn sec" id="mExp" type="button">⬇ نسخة احتياطية</button><button class="btn sec" id="mImp" type="button">⬆ استيراد</button><button class="btn" id="mNew" type="button">➕ جديد</button></div>
+    <div class="row"><button class="btn sec" id="mAdm" type="button">${adm?'🔓 إلغاء وضع المشرف':'🔑 وضع المشرف'}</button></div>
     <input type="file" id="mFile" accept="application/json,.json" style="display:none">
     <div class="row"><button class="btn red" id="mClose" type="button">إغلاق</button></div>
     <div class="dmsg" id="dmsg"></div>`);
   el('mineList').onclick=e=>{
     const b=e.target.closest('button');if(!b)return;
     if(b.dataset.u){dlg.close();el('tplSearch').value='';buildList('');el('tpl').value=b.dataset.u;applyTemplate()}
-    else if(b.dataset.e){const s=TPL.loadSpecs().find(x=>x.id===b.dataset.e);if(s)showEditor(s,{})}
-    else if(b.dataset.d){if(confirm('حذف هذا النموذج نهائياً؟')){TPL.saveSpecs(TPL.loadSpecs().filter(s=>s.id!==b.dataset.d));reloadCustom();showMine()}}
+    else if(b.dataset.e){const s=TPL.allSpecs().find(x=>x.id===b.dataset.e);if(s)showEditor(s,{})}
+    else if(b.dataset.d)delSpec(b.dataset.d,showMine);
   };
-  el('mNew').onclick=showSource;el('mClose').onclick=()=>dlg.close();
+  el('mNew').onclick=showSource;
+  el('mAdm').onclick=()=>{if(adm){store.set('adm','');showMine();return}const c=prompt('رمز المشرف:');if(c){store.set('adm',c.trim());showMine()}};el('mClose').onclick=()=>dlg.close();
   el('mExp').onclick=()=>{
-    const all=TPL.loadSpecs();if(!all.length){dmsg('لا توجد نماذج للتصدير','err');return}
+    const all=TPL.allSpecs();if(!all.length){dmsg('لا توجد نماذج للتصدير','err');return}
     saveBlob(new Blob([JSON.stringify({app:'talpat',v:1,templates:all},null,1)],{type:'application/json'}),'نماذج طلبات.json');
   };
   el('mImp').onclick=()=>el('mFile').click();
@@ -399,7 +469,14 @@ function showMine(){
         const s=TPL.sanitizeSpec(x,entNames());if(!s.subj||!s.body)return;
         const i=all.findIndex(y=>y.id===s.id);if(i>=0)all[i]=s;else all.push(s);n++;
       });
-      TPL.saveSpecs(all);reloadCustom();showMine();dmsg('تم استيراد '+toAr(n)+' نموذج','ok');
+      TPL.saveSpecs(all);reloadCustom();showMine();dmsg('تم استيراد '+toAr(n)+' نموذج — جارٍ نشرها للجميع…','ok');
+      let pub=0;
+      for(const s of all.filter(x=>arr.some(y=>y&&y.id===x.id)).slice(0,40)){
+        const r=await publishSpec(s);if(!r.ok)break;pub++;
+        TPL.saveSpecs(TPL.loadSpecs().filter(x=>x.id!==r.spec.id));
+        const sh=TPL.loadShared().filter(x=>x.id!==r.spec.id);sh.push(r.spec);TPL.saveShared(sh);
+      }
+      reloadCustom();showMine();dmsg('تم استيراد '+toAr(n)+' نموذج، ونُشر منها '+toAr(pub)+' للجميع','ok');
     }catch(err){dmsg(err.message||'تعذر قراءة الملف','err')}
   };
 }
