@@ -34011,15 +34011,7 @@ function buildList(q){
   const prev=$('tpl').value;
   const list=SORTED.filter(t=>!q||norm(t.subj+' '+t.g+' '+(t.tag||'')).includes(q));
   if(!list.length){$('count').textContent='لا توجد نتائج مطابقة';return}
-  const opt=t=>`<option value="${t.id}">${esc(tlabel(t))}</option>`;
-  const groups=new Map();
-  list.forEach(t=>{const g=t.custom?'نماذجي':t.g;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(t)});
-  const names=[...groups.keys()].sort((a,b)=>a==='نماذجي'?-1:b==='نماذجي'?1:a.localeCompare(b,'ar'));
-  let html='';
-  if(!q){const u=useCount();const top=T.filter(t=>u[t.id]>0).sort((a,b)=>u[b.id]-u[a.id]).slice(0,5);
-    if(top.length)html+=`<optgroup label="⭐ الأكثر استخداماً">${top.map(opt).join('')}</optgroup>`}
-  html+=names.map(g=>`<optgroup label="${esc(g)}">${groups.get(g).map(opt).join('')}</optgroup>`).join('');
-  $('tpl').innerHTML=html;
+  $('tpl').innerHTML=list.map(t=>`<option value="${t.id}">${esc(tlabel(t))}</option>`).join('');
   if(prev&&[...$('tpl').options].some(o=>o.value===prev))$('tpl').value=prev;
   $('count').textContent=`${list.length} من ${T.length} نوعاً`;
 }
