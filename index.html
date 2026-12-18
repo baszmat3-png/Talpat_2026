@@ -149,16 +149,10 @@ dialog .row .btn{flex:1;min-width:140px;margin-top:0}
 .chips button{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:4px 11px;font:inherit;font-size:13px;font-weight:700;color:var(--brand);cursor:pointer}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;max-width:92vw;background:#1f2a27;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:60;display:none;box-shadow:0 8px 24px rgba(0,0,0,.3);text-align:center}
 #toast.ok{background:var(--brand)}
-#mbar{display:none}
 @media(max-width:960px){
-  #mbar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;position:fixed;left:0;right:0;bottom:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#fffdf8;border-top:1px solid var(--line);z-index:30;box-shadow:0 -4px 16px rgba(0,0,0,.08)}
-  #mbar button{border:0;border-radius:11px;padding:11px 4px;font:inherit;font-weight:800;font-size:14px;cursor:pointer}
-  #mbar .p{background:var(--brand);color:#fff}#mbar .g{background:#c9993f;color:#fff}#mbar .w{background:#fff;color:var(--brand);border:1.5px solid var(--brand)}
-  body{padding-bottom:74px}
-  #toast{bottom:84px}
   .toolbar{position:static}
 }
-@media print{#mbar,#toast,dialog,.docno:empty{display:none!important}}
+@media print{#toast,dialog,.docno:empty{display:none!important}}
 </style>
 <style id="dyn"></style>
 </head>
@@ -314,7 +308,6 @@ dialog .row .btn{flex:1;min-width:140px;margin-top:0}
 
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
 <div id="toast"></div>
-<div id="mbar"><button class="g" data-a="print" type="button">🖨 طباعة</button><button class="p" data-a="word" type="button">⬇ Word</button><button class="w" data-a="pdf" type="button">📄 PDF</button></div>
 
 <script>
 var docx = (function(exports) {

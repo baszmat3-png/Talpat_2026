@@ -159,13 +159,9 @@ el('bulkNames').addEventListener('input',bulkInfo);
 el('bulkBox').addEventListener('toggle',bulkInfo);
 el('tpl').addEventListener('change',bulkInfo);
 
-/* ---------- PDF + شريط الجوال ---------- */
+/* ---------- PDF ---------- */
 function pdfAction(){say('في نافذة الطباعة اختر «حفظ بصيغة PDF» كوجهة الطباعة',true);doPrint()}
 el('pdf').onclick=el('pdf2').onclick=pdfAction;
-el('mbar').addEventListener('click',e=>{
-  const b=e.target.closest('button');if(!b)return;
-  ({print:doPrint,word:makeDoc,pdf:pdfAction})[b.dataset.a]();
-});
 
 /* ---------- الذكاء الاصطناعي / OCR ---------- */
 async function aiBase(){
